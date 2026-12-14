@@ -1,0 +1,3 @@
+# The experiment manifests reference exact source and input bytes.
+# Preserve bytes when checking out on Windows or Linux.
+* -text

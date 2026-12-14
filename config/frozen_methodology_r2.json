@@ -1,0 +1,23 @@
+{
+  "revision": "r2",
+  "status": "PROPOSED - not approved, not used by any historical result",
+  "baseline_revision": "r1",
+  "baseline_frozen_file": "src/statarb/data/dividend_units.py",
+  "baseline_sha256": "0f7a4af107a0883abcccd3a5211197c047a0fa765c2d54ec954b6662628f36c0",
+  "files": {
+    "src/statarb/data/dividend_units_r2.py": "57128903b9f9420f8d056f44df0f9080dac442c4801c0ae86c22422c3d118c2e"
+  },
+  "differences_from_r1": [
+    "Dividends paid on the exact date of a Stock Splits entry (ratio>0, !=1) are excluded from classification evidence (M1, segment counts, first-pass dividend_scale_check when exclude_same_day=True).",
+    "Excluded observations are listed by excluded_same_day()/evidence_accounting(); segments below min_dividends after exclusion are reported as insufficient_evidence.",
+    "No threshold, grid, scoring rule or class definition differs from r1. classify_ticker and insufficient-segment skipping are r1's.",
+    "Audit-only additions (no effect on classes): per-observation records of excluded same-day dividends, evidence accounting rows, classification reasons, and a list of unresolved fractional-ratio (spin-off-like) Stock Splits entries."
+  ],
+  "not_changed_needs_approval": [
+    "downgrading a ticker with insufficient segments",
+    "fractional (e.g. 3:2) genuine-split rule for M2",
+    "default revision"
+  ],
+  "required_before_adoption": "Phase 2 rebuild with classifier_revision='r2', new Phase 3A/3B/OOS runs and new approvals. The historical r1 results are not reproduced by this code path and nothing here claims that.",
+  "record_note": "Hash of the r2 audit/exclusion module as of the hardening pass; update together with any change to that file. r1 (dividend_units.py) is unchanged and remains the default."
+}

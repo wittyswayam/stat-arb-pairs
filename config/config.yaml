@@ -1,0 +1,418 @@
+# =============================================================================
+# Statistical Arbitrage & Pairs Trading Research - master configuration (v2.5)
+#
+# PRE-REGISTRATION NOTE
+# All defaults below are fixed BEFORE any data has been inspected or any
+# backtest has been run. Entry/exit thresholds (2.0 / 0.5) come from the
+# project brief, not from optimisation. Parameter sweeps live in the
+# `experiments` section and are evaluated on the VALIDATION period only; the
+# TEST period is touched once, for the final out-of-sample report.
+#
+# v2 changes: independent reporting of all statistical tests plus a single
+# primary-test selection rule with FDR control; explicit price-series
+# methodology; portfolio-level capital allocation and overlap rules.
+# Periods and the walk-forward scheme are unchanged from v1.
+# =============================================================================
+
+project:
+  name: statarb-pairs
+  seed: 42
+
+paths:
+  raw_dir: data/raw
+  processed_dir: data/processed
+  results_dir: results
+  figures_dir: results/figures
+  tables_dir: results/tables
+  reports_dir: reports
+  log_dir: logs
+
+logging:
+  level: INFO
+  file: statarb.log
+  console: true
+
+# -----------------------------------------------------------------------------
+# Data
+# -----------------------------------------------------------------------------
+data:
+  primary_source: yahoo
+  # Stooq cross-check is OPTIONAL and currently unverified (endpoint terms and
+  # coverage must be confirmed before use). Disabled until Phase 2 verifies it.
+  crosscheck_source: stooq
+  crosscheck_enabled: false
+  start_date: "2009-01-01"     # ~1 year of warm-up before the train period
+  end_date: "2025-12-31"       # fixed end date so results are reproducible
+  frequency: daily
+  raw_subdir: yahoo            # raw files live in <raw_dir>/<raw_subdir>/
+  file_format: csv             # csv keeps the repo dependency-light (no pyarrow)
+  download:
+    auto_adjust: false         # keep Close AND Adj Close; adjust nothing silently
+    actions: true              # keep Dividends and Stock Splits columns
+    max_retries: 4
+    retry_backoff_seconds: 2.0
+    pause_between_tickers_seconds: 0.5
+  # Raw columns kept exactly as returned by the source (names normalised in Phase 2)
+  raw_columns: [Open, High, Low, Close, "Adj Close", Volume, Dividends, "Stock Splits"]
+  # Cleaning rules (applied in Phase 2, logged per ticker)
+  min_history_fraction: 0.95   # drop tickers with < 95% of expected trading days
+  max_missing_fraction: 0.02   # drop tickers with > 2% missing observations
+  max_ffill_days: 3            # forward-fill gaps up to 3 days; never beyond
+  max_abs_daily_return: 0.40   # flag (not silently drop) moves beyond +/-40%
+  # v2.1 (technical change): no exchange-calendar package is available, so the trading
+  # calendar is the set of dates on which the reference ticker has a valid price. SPY trades
+  # every NYSE session; days it lacks but most other tickers have are reported, not hidden.
+  calendar: reference_ticker
+  calendar_reference: SPY
+  # Data-quality thresholds (Phase 2). Flags never delete data; only the exclusion rules
+  # in the cleaning pipeline remove a ticker, and each exclusion is logged with its reason.
+  quality:
+    split_ratio_tolerance: 0.10          # log distance for classifying a DECLARED split
+    undeclared_split_tolerance: 0.03     # much tighter: -30% crash must not look like a 3:2 split
+    undeclared_split_min_abs_return: 0.25
+    adjustment_tolerance_bps: 10.0       # daily Adj Close vs Close+Dividends residual: flag
+    structural_residual_bps: 500.0       # larger residual = structural inconsistency: exclude
+    ohlc_tolerance: 0.001                # close outside [low, high] by more than 0.1%: flag
+    stale_price_run_days: 5              # identical consecutive closes: flag
+    special_dividend_yield_flag: 0.05    # single dividend above 5% of price: flag
+
+# -----------------------------------------------------------------------------
+# Price-series methodology (dividends and splits)
+#
+#   close      split-adjusted only (shares trade at these historical prices)
+#   adj_close  split- AND dividend-adjusted = total-return index
+#   dividends  per-share cash dividend on the ex-date
+#
+# Rule: ONE total-return series drives every statistic; the raw close is used
+# only where a real share price is required (share counts, cash ledger).
+# See docs/phase1_research_design.md section 3 for the reasoning.
+# -----------------------------------------------------------------------------
+price_methodology:
+  signal_series: adj_close          # spreads, hedge ratios, tests, z-scores, half-life
+  use_log_prices: true              # all statistics are invariant to additive log shifts
+  return_series: adj_close          # benchmark returns and any return-based statistic
+  accounting_price: close           # share counts and mark-to-market in the portfolio ledger
+  dividend_cash_flows: explicit     # longs receive, shorts pay `dividends` x shares on ex-date
+  # v2.1: the textbook "reinvest at ex-date close" identity and the Yahoo/CRSP back-adjustment
+  # factor (1 - div/prev_close) differ by about (ex-date move x dividend yield). The data are
+  # tested under both and the better-fitting convention is used per ticker and reported.
+  adjustment_convention: auto              # auto | prev_close | ex_close
+  reconcile_ledger_vs_total_return: true   # Phase 5 check: ledger P&L vs total-return P&L
+  # Applied to the DATA gap (ledger with reinvested dividends vs Adj Close return). The
+  # cash-vs-reinvested difference is a reported convention gap, not an error.
+  reconcile_tolerance_bps: 5.0
+  split_check: true                 # Phase 2: flag unmatched jumps vs the Stock Splits column
+  adjustment_factor_check: true     # Phase 2: adj_close/close step at ex-dates vs dividends
+  pin_data_vintage: true            # manifest (hashes, versions, download time) is mandatory
+  # Taxes and withholding on dividends are ignored (stated limitation).
+
+# v2.2: corporate actions. Yahoo records spin-offs/distributions as fractional "splits". They are
+# NOT stock splits: the holder also receives a separate security whose prices are not in the data.
+# Close is therefore not the price that traded before such an event, and a position held across
+# the ex-date cannot be valued. Universe and strategy parameters are unchanged; these keys only
+# define how the accounting treats the 17 spin-off-like events found in the data.
+corporate_actions:
+  integer_ratio_tolerance: 1.0e-4   # ratio (or reciprocal) integer >= 2 within this -> genuine split
+  spinoff_policy: flatten_before_ex # be flat at the close before a spin-off-like ex-date
+  flatten_lead_days: 1              # sessions before the ex-date at whose close the book must be flat
+  entry_blackout_days: 5            # no new fills this many sessions before such an ex-date
+  traded_price: reconstructed       # Close x F, flagged exact (splits only) or estimated (spin-offs)
+  dividend_scale_min_dividends: 4   # minimum dividends in a segment for the unit-consistency test
+  # v2.3 (approved): ex-dates are ASSUMED known in advance (announced); forced exits are logged separately.
+  record_forced_exits: true
+  # Unit-inconsistent dividends (T): Yahoo data are never modified; a rebuilt total-return series is written
+  # to a separate file and used as the signal series for that ticker only. If the rebuild is not justified
+  # by the evidence the ticker is excluded (reason dividend_units_unreconstructable).
+  dividend_inconsistency_action: rebuild_separate   # rebuild_separate | flag
+  # Formation windows containing a spin-off-like ex-date of either leg make the pair ineligible for that window.
+  exclude_pairs_with_spinoff_in_formation: true
+  # v2.4: stricter dividend-unit assessment (src/statarb/data/dividend_units.py). Uses the SAME Yahoo data, so it
+  # is internal consistency, not independent vendor validation.
+  unit_assessment:
+    grid_p_strong: 1.0e-3           # round-amount evidence counted twice below this (Bonferroni-adjusted)
+    grid_p_weak: 0.01
+    grid_p_other: 0.05              # the opposite hypothesis must not be significant at this level
+    continuity_window_days: 365     # genuine splits only
+    continuity_min_abs_ln_k: 0.5
+    continuity_margin: 0.15
+    exdrop_min_events: 12           # diagnostic only, not scored
+    exdrop_bootstrap: 2000
+    exdrop_seed: 0
+    frozen: true                    # v2.5: methodology frozen; earlier scoring/grid changes were EXPLORATORY decisions
+  # v2.5: independent validation against issuer/fund records (data/external/); thresholds fixed BEFORE comparison.
+  independent_validation:
+    tolerance_rel: 0.01
+    abs_slack: 0.0006
+    ex_date_window_days: 3
+    record_date_window_days: 5
+    min_informative: 8
+    share_confirm: 0.9
+    share_reject: 0.1
+
+# v2.5 (approved): two separate Phase 3 specifications. The selection procedure, including the multiple-testing
+# correction (Benjamini-Hochberg over each universe's own candidate set), is run independently on each.
+universes:
+  primary:
+    name: conservative_verified
+    include_dividend_unit_assessments:      # frozen dividend-unit classes (assessment methodology is frozen)
+      - no_adjustment_applied
+      - verified_scaled
+      - verified_unscaled_reconstructable   # T, through its rebuilt signal series
+      - no_dividends_in_adjusted_history    # USO, only if it has no spin-off-like events (checked in code)
+    # Explicit independent-validation qualification (approved 2026-12-02). The frozen Yahoo-only classifier result is NOT
+    # changed; it is recorded separately. Only an official-source comparison with this verdict qualifies a ticker (CL).
+    include_independent_verdicts:
+      - independent_confirms_scaled
+  expanded:
+    name: expanded_all_eligible
+    include: all_in_clean_panel             # unverified tickers kept, data-quality flags preserved
+  run_selection_independently: true
+  fdr_scope: per_universe                   # never pooled across universes
+  compare:                                  # reported side by side in Phase 3 (no parameter tuning)
+    - eligible_pairs
+    - cointegration_results
+    - fdr_adjusted_selections
+    - pair_overlap
+    - hedge_ratios
+    - stability_across_train_validation_test
+
+# Benchmarks / context series (never traded by the strategy)
+benchmarks:
+  equity: SPY                  # buy-and-hold benchmark (total return via adj_close)
+  volatility: "^VIX"           # regime classification only
+
+# -----------------------------------------------------------------------------
+# Universe: liquid US ETFs and large caps, grouped by economic similarity.
+# Candidate pairs are formed WITHIN a group only (74 tickers: 181 within-group
+# pairs instead of 2,701 possible). Tickers with insufficient history are
+# excluded by the cleaning rules and logged, not patched.
+# -----------------------------------------------------------------------------
+universe:
+  groups:
+    broad_index_etf: [SPY, IVV, VOO, IWM, IJR, MDY, QQQ]
+    sector_etf: [XLF, XLE, XLK, XLV, XLY, XLP, XLI, XLU, XLB]
+    commodity_etf: [GLD, SLV, GDX, USO]
+    intl_etf: [EWA, EWC, EWU, EWG, EWJ]
+    banks: [JPM, BAC, C, WFC, GS, MS]
+    payments: [V, MA]
+    energy: [XOM, CVX, COP, EOG, OXY, SLB]
+    beverages_staples: [KO, PEP, PG, CL, KMB]
+    retail: [HD, LOW, WMT, TGT, COST]
+    telecom: [T, VZ]
+    pharma: [JNJ, PFE, MRK, ABT, LLY]
+    utilities: [DUK, SO, D, AEP, EXC]
+    tech_hardware: [MSFT, AAPL, CSCO, ORCL, IBM, INTC, TXN]
+    industrials: [CAT, DE, HON, MMM, UPS, FDX]
+
+# -----------------------------------------------------------------------------
+# Chronological splits (UNCHANGED from v1). No overlap. Test held out.
+# -----------------------------------------------------------------------------
+periods:
+  train:      { start: "2010-01-01", end: "2017-12-31" }
+  validation: { start: "2018-01-01", end: "2020-12-31" }
+  test:       { start: "2021-01-01", end: "2025-12-31" }
+
+# -----------------------------------------------------------------------------
+# Pair selection (walk-forward: uses ONLY data inside the formation window).
+# Window lengths are UNCHANGED from v1.
+#
+# Every test below is computed and REPORTED independently for every candidate
+# pair. Only the selection rule decides which results act as gates.
+# -----------------------------------------------------------------------------
+selection:
+  formation_window_days: 504     # ~2 years of trading days
+  # v2.4 (approved): each trading window uses the PRECEDING 504 sessions, even when they reach into the previous
+  # period (causal look-back, no future data). Windows without a full 504-session history are unavailable.
+  formation_window_convention: lookback
+  trading_window_days: 126       # ~6 months traded before re-selection
+  same_group_only: true
+  price_series: adj_close
+  use_log_prices: true
+
+  # Descriptive screen on log-return correlation. It only reduces workload and
+  # is NOT evidence of cointegration. It is not part of statistical inference:
+  # the FDR denominator below counts ALL candidate pairs, screened or not.
+  min_abs_correlation: 0.50
+  correlation_on: log_returns
+
+  # Stage 0 - integration-order pretest on EACH leg (report always, gate optional)
+  #   ADF levels : H0 unit root.   Want: fail to reject (p >= adf_levels_pvalue_min)
+  #   ADF diffs  : H0 unit root.   Want: reject         (p <  adf_diff_pvalue_max)
+  #   KPSS levels: H0 stationary.  Want: reject         (p <  kpss_levels_pvalue_max)
+  i1_pretest:
+    require: true
+    adf_levels_pvalue_min: 0.05
+    adf_diff_pvalue_max: 0.05
+    kpss_levels_pvalue_max: 0.05   # reported; gates only if kpss_gates_i1 is true
+    kpss_gates_i1: false
+
+  # Stage 1 - PRIMARY test: Engle-Granger two-step (H0: no cointegration).
+  # It is residual-based and depends on which series is the dependent one, so
+  # both orderings are run and combined with a Bonferroni factor of 2.
+  primary_test: engle_granger
+  engle_granger:
+    trend: c
+    autolag: aic
+    orderings: both
+    ordering_adjustment: bonferroni_2     # p = min(1, 2 * min(p_y|x, p_x|y))
+
+  # Johansen trace test (H0: cointegration rank <= r; system, symmetric).
+  # statsmodels returns statistics and critical values, not p-values, so it
+  # cannot enter an FDR procedure. It is reported for every pair and used as
+  # a robustness check, not a hard gate, unless the selection_rule says so.
+  johansen:
+    k_ar_diff: 1
+    det_order: 0
+    confidence: 0.95
+    role: confirmatory                    # confirmatory | gate
+    beta_consistency_tolerance: 0.25      # |beta_johansen / beta_ols - 1| diagnostic
+
+  # ADF and KPSS applied to the estimated SPREAD are DIAGNOSTICS only.
+  # Standard ADF/KPSS critical values are invalid for estimated residuals
+  # (Engle-Granger supplies the correct ones), so these are descriptive.
+  spread_diagnostics:
+    adf: { regression: c, autolag: aic }
+    kpss: { regression: c, nlags: auto }
+
+  # Decision rule. Default = single primary test + FDR + economic filters.
+  #   eg_fdr                        Engle-Granger (FDR) only
+  #   eg_fdr_and_johansen           ... and Johansen trace rejects r = 0
+  #   eg_fdr_and_johansen_and_kpss  ... and KPSS on the spread does not reject
+  # The three rules are compared on VALIDATION data in Phase 6.
+  selection_rule: eg_fdr
+
+  # Multiple-testing control across ALL within-group candidate pairs
+  multiple_testing: benjamini_hochberg  # none | bonferroni | benjamini_hochberg | benjamini_yekutieli
+  fdr_level: 0.10
+  fdr_denominator: all_candidate_pairs
+
+  # Stage 2 - economic / tradability filters (not statistical tests)
+  half_life_method: ar1_ou              # regress d(s_t) on s_{t-1}; hl = -ln 2 / ln(1+b), need b < 0
+  half_life_min_days: 3
+  half_life_max_days: 60
+  min_zero_crossings: 12                # spread must actually revert within the window
+  require_positive_hedge_ratio: true    # long-short pairs need beta > 0
+  max_hedge_ratio_drift: 0.30           # |beta_half2 / beta_half1 - 1| across window halves
+
+  # Candidate pool handed to the strategy, ranked by adjusted EG p-value.
+  rank_by: engle_granger_adjusted_pvalue
+  max_pairs: 20
+  max_pairs_per_ticker: 1               # greedy by rank; stops one stock dominating the pool
+
+  # Out-of-sample persistence diagnostic (REPORT ONLY, never used to select):
+  # does the spread of a selected pair remain stationary in its trading window?
+  report_oos_persistence: true
+
+# -----------------------------------------------------------------------------
+# Hedge ratio
+# -----------------------------------------------------------------------------
+hedge_ratio:
+  method: static_ols             # static_ols | rolling_ols
+  fit_intercept: true
+  rolling_window_days: 126
+
+# -----------------------------------------------------------------------------
+# Signal / trading rules (all configurable)
+# -----------------------------------------------------------------------------
+signal:
+  zscore_window: 60              # rolling mean/std window for the z-score
+  zscore_window_mode: fixed      # fixed | half_life_multiple
+  half_life_multiple: 3.0        # used only when mode == half_life_multiple
+  zscore_window_bounds: [20, 120]
+  entry_z: 2.0
+  exit_z: 0.5
+  stop_loss_z: 4.0               # exit if |z| blows out beyond this
+  max_holding_days: 60
+  cooldown_days_after_stop: 5    # no re-entry on the same pair right after a stop
+  allow_long_spread: true
+  allow_short_spread: true
+
+# -----------------------------------------------------------------------------
+# Portfolio-level capital allocation and overlap management
+#
+# Definitions (all fractions are of equity marked at the signal date):
+#   gross exposure of a pair = |long notional| + |short notional|
+#   portfolio gross          = sum over open pairs
+#   portfolio net            = sum of signed notionals (market-neutrality check)
+# -----------------------------------------------------------------------------
+sizing:
+  initial_capital: 1000000.0
+  sizing_base: current_equity            # equity at entry; notionals frozen for the trade
+  allocation_scheme: equal_gross         # equal_gross | inverse_spread_vol (Phase 6 variant)
+  hedge_neutral: true                    # X notional = hedge_ratio * Y notional
+
+  # Hard limits
+  max_gross_per_pair_fraction: 0.10      # maximum allocation per pair
+  max_gross_exposure_fraction: 1.00      # maximum portfolio gross exposure
+  max_simultaneous_pairs: 10             # maximum simultaneous positions
+  max_net_exposure_fraction: 0.10        # |portfolio net| cap
+  max_single_name_gross_fraction: 0.10   # gross in any one ticker across pairs
+  max_pairs_per_ticker: 1                # concurrent open pairs sharing a ticker
+  min_trade_notional: 1000.0             # ignore dust
+
+  # Overlapping-position management
+  capacity_policy: skip                  # skip | scale_down: if a limit would bind, skip the entry
+  entry_priority: selection_rank         # selection_rank | abs_zscore when signals exceed free slots
+  hedge_ratio_in_position: frozen_at_entry   # no mid-trade rebalancing of legs
+  exit_signal_spread: frozen_at_entry        # exits/stops use the entry-time hedge ratio even if the pair is re-estimated
+  deselected_position_policy: run_to_exit    # run_to_exit | close_at_next_execution
+  deselected_position_blocks_capacity: true  # a held, deselected pair still uses a slot
+  period_boundary_policy: flatten        # positions closed at period end; none carried across splits
+  capital_recycling_lag_days: 1          # capital freed at exit is usable the next day
+  reentry_same_pair: allowed             # after exit; cooldown applies after a stop-loss
+
+# -----------------------------------------------------------------------------
+# Execution assumptions
+# -----------------------------------------------------------------------------
+execution:
+  signal_time: close             # signal computed from close of day t ...
+  execution_lag_days: 1          # ... and executed at the close of day t+1
+  fill_price: close
+  allow_fractional_shares: false
+  # Shorting frictions
+  short_borrow_bps_annual: 50.0  # general-collateral assumption; flagged as an assumption
+  cash_interest_rate_annual: 0.0 # conservative: no interest credited on cash
+
+costs:
+  commission_bps_per_side: 0.5
+  slippage_bps_per_side: 5.0     # one-way, applied to every leg on every trade
+  # Scenarios used by Experiment 3 (cost per side per leg, in bps)
+  scenarios_bps_per_side: [0.0, 2.5, 5.0, 10.0, 20.0]
+
+# -----------------------------------------------------------------------------
+# Evaluation
+# -----------------------------------------------------------------------------
+evaluation:
+  trading_days_per_year: 252
+  risk_free_rate_annual: 0.0     # documented simplification; configurable
+  sortino_mar_annual: 0.0
+  benchmarks:
+    - { name: buy_hold_spy, type: buy_and_hold, ticker: SPY }
+    - { name: equal_weight_universe, type: equal_weight_buy_and_hold }
+    - { name: cash, type: constant, annual_return: 0.0 }
+  bootstrap:
+    n_resamples: 2000            # stationary bootstrap CI for Sharpe
+    mean_block_length: 10
+
+# -----------------------------------------------------------------------------
+# Experiment grids (Phase 6). Selection of any "best" setting uses VALIDATION.
+# -----------------------------------------------------------------------------
+experiments:
+  thresholds:
+    entry_z: [1.5, 2.0, 2.5, 3.0]
+    exit_z: [0.0, 0.5, 1.0]
+  hedge_methods: [static_ols, rolling_ols]
+  selection_rules: [eg_fdr, eg_fdr_and_johansen, eg_fdr_and_johansen_and_kpss]
+  deselected_position_policies: [run_to_exit, close_at_next_execution]
+  regimes:
+    # Defined from SPY/VIX using information available at each date.
+    volatility:   { source: vix, low_below: 15.0, high_above: 25.0 }
+    trend:        { source: spy, ma_days: 200 }
+    named_episodes:
+      gfc_aftermath:   { start: "2010-01-01", end: "2011-12-31" }
+      low_vol_bull:    { start: "2012-01-01", end: "2017-12-31" }
+      volmageddon_etc: { start: "2018-01-01", end: "2019-12-31" }
+      covid_crash:     { start: "2020-02-01", end: "2020-06-30" }
+      post_covid_bull: { start: "2020-07-01", end: "2021-12-31" }
+      rate_hike_bear:  { start: "2022-01-01", end: "2022-12-31" }
+      recent:          { start: "2023-01-01", end: "2025-12-31" }

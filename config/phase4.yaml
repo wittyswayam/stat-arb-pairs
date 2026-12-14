@@ -1,0 +1,62 @@
+# Phase 4 baseline-only configuration (approved Revision 4, D05 Option B).
+# Every trading value below is copied from the pre-registered config/config.yaml and cross-checked against it by
+# statarb.strategy.phase4_config.validate_phase4_config. This file deliberately has NO `experiments` block and NO
+# `costs.scenarios_bps_per_side` grid: Phase 6 work is not part of Phase 4 and a config carrying either is rejected.
+phase4:
+  scope: baseline_only
+  universes: [primary, expanded]
+  pool_file: results/phase3b/candidate_pool.csv
+  coef_file: results/phase3b/economic_filters.csv       # ols_alpha_3a / ols_beta_3a (formation alpha, beta)
+  windows_file: results/tables/phase2_windows_lookback.csv
+  forced_exit_file: results/tables/phase2_forced_exit_schedule.csv
+  dividend_status_file: results/tables/phase2_dividend_units_status.csv
+  output_dir: results/phase4
+
+signal:
+  zscore_window: 60
+  entry_z: 2.0
+  exit_z: 0.5
+  stop_loss_z: 4.0
+  # B3 convention (D08a): age 0 = entry fill session; time-stop SIGNAL at age 59; exit FILL at age <= 60.
+  max_holding_days: 60
+  cooldown_days_after_stop: 5
+
+sizing:
+  initial_capital: 1000000.0
+  max_gross_per_pair_fraction: 0.10
+  max_gross_exposure_fraction: 1.00
+  max_simultaneous_pairs: 10
+  max_net_exposure_fraction: 0.10
+  max_single_name_gross_fraction: 0.10
+  max_pairs_per_ticker: 1
+  min_trade_notional: 1000.0
+
+execution:
+  execution_lag_days: 1
+  fill_price: close
+  short_borrow_bps_annual: 50.0
+  borrow_day_count: ACT/365
+
+costs:
+  commission_bps_per_side: 0.5
+  slippage_bps_per_side: 5.0
+
+corporate_actions:
+  flatten_lead_days: 1
+  entry_blackout_days: 5
+
+missing_data:
+  max_consecutive_missing_sessions: 3     # K
+
+reconciliation:
+  tolerance_bps: 5.0
+  convention: prev_close
+
+evaluation:
+  trading_days_per_year: 252
+  risk_free_rate_annual: 0.0
+  sortino_mar_annual: 0.0
+  min_trades_meaningful: 30
+  min_clusters_meaningful: 10
+  newey_west_lag: 5
+  causal_beta_lookback_sessions: 252

@@ -1,0 +1,109 @@
+scope: phase6_exploratory_train_validation_only
+baseline_sha256: 8f78b6a0449207bb1cf4fd49ad7e6fe94f9c5f73ef9a03e58b627959f5353069
+universes:
+- primary
+- expanded
+scenarios:
+- id: baseline
+  overrides: {}
+- id: entry_z_1.5
+  overrides:
+    signal.entry_z: 1.5
+- id: entry_z_2.5
+  overrides:
+    signal.entry_z: 2.5
+- id: entry_z_3
+  overrides:
+    signal.entry_z: 3.0
+- id: exit_z_0
+  overrides:
+    signal.exit_z: 0.0
+- id: exit_z_0.25
+  overrides:
+    signal.exit_z: 0.25
+- id: exit_z_1
+  overrides:
+    signal.exit_z: 1.0
+- id: stop_loss_z_3.5
+  overrides:
+    signal.stop_loss_z: 3.5
+- id: stop_loss_z_4.5
+  overrides:
+    signal.stop_loss_z: 4.5
+- id: zscore_window_30
+  overrides:
+    signal.zscore_window: 30
+- id: zscore_window_45
+  overrides:
+    signal.zscore_window: 45
+- id: zscore_window_90
+  overrides:
+    signal.zscore_window: 90
+- id: max_holding_days_20
+  overrides:
+    signal.max_holding_days: 20
+- id: max_holding_days_40
+  overrides:
+    signal.max_holding_days: 40
+- id: max_holding_days_90
+  overrides:
+    signal.max_holding_days: 90
+- id: commission_bps_per_side_0
+  overrides:
+    costs.commission_bps_per_side: 0.0
+- id: commission_bps_per_side_1
+  overrides:
+    costs.commission_bps_per_side: 1.0
+- id: commission_bps_per_side_2
+  overrides:
+    costs.commission_bps_per_side: 2.0
+- id: slippage_bps_per_side_0
+  overrides:
+    costs.slippage_bps_per_side: 0.0
+- id: slippage_bps_per_side_2.5
+  overrides:
+    costs.slippage_bps_per_side: 2.5
+- id: slippage_bps_per_side_10
+  overrides:
+    costs.slippage_bps_per_side: 10.0
+- id: slippage_bps_per_side_20
+  overrides:
+    costs.slippage_bps_per_side: 20.0
+- id: short_borrow_bps_annual_0
+  overrides:
+    execution.short_borrow_bps_annual: 0.0
+- id: short_borrow_bps_annual_25
+  overrides:
+    execution.short_borrow_bps_annual: 25.0
+- id: short_borrow_bps_annual_100
+  overrides:
+    execution.short_borrow_bps_annual: 100.0
+- id: short_borrow_bps_annual_250
+  overrides:
+    execution.short_borrow_bps_annual: 250.0
+- id: short_borrow_bps_annual_300
+  overrides:
+    execution.short_borrow_bps_annual: 300.0
+- id: zero_all_costs
+  overrides:
+    costs.commission_bps_per_side: 0.0
+    costs.slippage_bps_per_side: 0.0
+    execution.short_borrow_bps_annual: 0.0
+controls:
+  matched_random_pairs:
+    draws_per_universe: 1000
+    seed: 42
+    universe_codes:
+      primary: 0
+      expanded: 1
+  unfiltered_fdr:
+    cap: 20
+deferred:
+- execution_delay
+- next_open
+- rolling_ols
+- alternative_selection_rules
+- deselected_position_policy
+- random_entry_timing
+- pair_window_exclusion
+- break_even_cost

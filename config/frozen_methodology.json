@@ -1,0 +1,32 @@
+{
+  "frozen_on": "2026-12-02",
+  "reason": "approved by user: classification methodology frozen; no further data-driven changes",
+  "file": "src/statarb/data/dividend_units.py",
+  "sha256": "0f7a4af107a0883abcccd3a5211197c047a0fa765c2d54ec954b6662628f36c0",
+  "unit_assessment": {
+    "grid_p_strong": 0.001,
+    "grid_p_weak": 0.01,
+    "grid_p_other": 0.05,
+    "continuity_window_days": 365,
+    "continuity_min_abs_ln_k": 0.5,
+    "continuity_margin": 0.15,
+    "exdrop_min_events": 12,
+    "exdrop_bootstrap": 2000,
+    "exdrop_seed": 0,
+    "frozen": true
+  },
+  "independent_validation": {
+    "tolerance_rel": 0.01,
+    "abs_slack": 0.0006,
+    "ex_date_window_days": 3,
+    "record_date_window_days": 5,
+    "min_informative": 8,
+    "share_confirm": 0.9,
+    "share_reject": 0.1
+  },
+  "exploratory_decisions_before_freeze": [
+    "M3 ex-date drop demoted to diagnostic-only after real results showed false leans (XLB/XLE/XLU unscaled, T scaled)",
+    "M1 grid chosen to maximise separation of hypotheses after a synthetic T-like test failed; no real-data class changed",
+    "M2 restricted to genuine splits after ABT spin-off dividend reset looked like a unit error"
+  ]
+}

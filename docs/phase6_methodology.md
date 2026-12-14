@@ -1,0 +1,21 @@
+# Phase 6 — experimental specification, revision 1
+
+Status: prepared before Phase 6 execution; implementation and Phase 4 independent validation remain open. No experiment results inspected or generated in this pass.
+
+## Compatibility and scope
+Source inspected: config/config.yaml, config/phase4.yaml, docs/phase4_methodology_proposal.md Appendix P6, and the engine, z-score and runner modules in the continuation copy. Phase 4 remains immutable. Phase 6 must use a separate runner and configuration, not relax the Phase 4 validator or write to its registry/output directories. Verify approved baseline hash and Phase 3B provenance before execution. Hash all read inputs (including volume), source and experiment config before and after runs. Use train and validation only, ending at the validation period boundary; report separately, no parameter selection and no test-period execution. Existing Phase 4 results are descriptive references only.
+
+## Stage A: fixed-pool sensitivity
+Use the existing static formation coefficients, selected pool, chronological account, close fills, sizing, corporate action and missing-data rules. Run each explicit scenario in phase6.yaml independently from initial capital in both universes. Only the listed overrides may differ. The baseline arm is mandatory. One-factor changes plus a joint zero-cost arm; no Cartesian grid. Exit grid includes 1.0 from the original preregistration and 0.25 from the newly approved outline. Borrow grid includes 300 bp from Appendix P6 and the proposed multiples of the 50 bp baseline. Interpret cost grid as slippage, not total one-way cost. Retain ACT/365. A zero-cost run is not equivalent to adding back costs to the original ledger because sizing depends on equity.
+
+## Stage B: controls
+Follow Appendix P6.3: matched random same-group pairs in nonempty real-pool train/validation windows, full 504 formation observations, spin-off exclusions, positive formation OLS beta, sorted ASCII pair IDs before seeded shuffle, greedy ticker exclusivity, match real pool size or record shortfall. Include real pairs in eligible set. SeedSequence([42, universe_code, draw_index]); 1,000 draws per universe. C2: same windows, Phase 3A FDR-rejected rows ordered by p_adj_bonferroni2 then pair_id, positive beta, greedy exclusivity, cap 20. Use same engine and baseline costs. Record actual draws and eligibility. Compare distributions and ranks descriptively, not as p-values.
+
+## Stage C: extensions requiring implementation design
+Execution lag is hard-coded to next session in engine.py; changing YAML alone would not change fills. Defer lag and next-open arms until order scheduling, forced exits, holding age, period boundaries and missing-data handling have explicit tests. Next-open also requires verified open-price inputs. Rolling hedge, alternative selection and deselection policies require separate causal definitions. Random entry timing requires a matched opportunity/exposure protocol. Pair/window exclusion must rerun the account, not subtract P&L. Break-even cost requires a predeclared search range and treatment of nonmonotonic sizing. These arms are not silently represented as completed by Stage A.
+
+## Evaluation and publication
+Report all arms, including failed/incomplete ones, with status, trade count, active windows, net and gross P&L, cost components, return, drawdown, volatility, exposure and concentration. Apply existing metric reliability rules and meaningfulness thresholds (30 trades AND 10 clusters). No inferential confidence intervals or significance claims from dependent, selected windows. No best-parameter recommendation. Save full ledgers, trades, manifests, seeds and checksums to a separate Phase 6 results directory; refuse overwrites. Validate baseline train/validation against Phase 4 corresponding ledger prefix with explicit numeric tolerance and investigate any mismatch. Test scenario allow-list, no test execution, reproducibility, controls and output isolation before running full experiments.
+
+## Remaining blockers
+Phase 4 concurrency regression tests and baseline reproduction remain unresolved. This specification and scenario manifest are not a completed runner, nor a final research report. The deferred arms need further design and testing. No existing project files were modified in this preparation pass.
